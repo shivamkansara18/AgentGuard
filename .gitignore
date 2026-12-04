@@ -1,0 +1,33 @@
+.venv*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+data/raw/
+data/processed/
+artifacts/
+runs/
+*.sqlite3
+.env
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log

@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentguard-ai"
+version = "0.1.0"
+description = "Observable-prefix runtime monitoring research for tool-using agents"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "AgentGuard contributors" }]
+dependencies = []
+
+[project.scripts]
+agentguard = "agentguard.cli:main"
+
+[project.optional-dependencies]
+data = [
+    "datasets>=4.0,<5.0",
+]
+embeddings = [
+    "sentence-transformers==6.3.0",
+]
+training = [
+    "joblib==1.6.0",
+    "scikit-learn==1.9.1",
+]
+temporal = [
+    "safetensors==0.8.0",
+    "torch==2.15.0",
+]
+api = [
+    "fastapi>=0.115,<0.120",
+    "uvicorn>=0.30,<1.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.6",
+    "joblib==1.6.0",
+    "scikit-learn==1.9.1",
+    "httpx>=0.27,<1.0",
+]
