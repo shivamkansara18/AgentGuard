@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { FormEvent, RefObject } from 'react'
 import {
   apiUrl,
+  createSandboxExperiment,
   controlReplay,
   createReplay,
+  getSandboxExperiments,
   getDashboardSummary,
   getModels,
   getReplay,
@@ -22,6 +24,8 @@ import type {
   RunStatus,
   RunSummary,
   Score,
+  SandboxExperimentReport,
+  StoredSandboxExperiment,
   TemporalReport,
 } from './types'
 import './App.css'
@@ -48,7 +52,7 @@ const pageTitles: Record<Page, { title: string; subtitle: string }> = {
   },
   sandbox: {
     title: 'Sandbox lab',
-    subtitle: 'Bounded recovery evaluation is not implemented yet.',
+    subtitle: 'Run bounded recovery experiments in the isolated synthetic simulator.',
   },
 }
 
@@ -1631,26 +1635,29 @@ function ExperimentsPage() {
                 <th>AUROC</th>
                 <th>Brier</th>
                 <th>Recall</th>
-                <th>Repository interval</th>
+                <th>AP 95% repository interval</th>
                 <th>Runs / groups</th>
               </tr>
             </thead>
             <tbody>
-              {report.models?.map((model) => (
-                <tr key={model.name}>
-                  <td><strong className="model-name">{model.name.replaceAll('_', ' ')}</strong></td>
-                  <td>{model.test.average_precision.toFixed(4)}</td>
-                  <td>{model.test.roc_auc.toFixed(4)}</td>
-                  <td>{model.test.brier_score.toFixed(4)}</td>
-                  <td>{formatPercent(model.test.recall)}</td>
-                  <td>
-                    {model.test.repository_bootstrap_95_ci
-                      ? `${model.test.repository_bootstrap_95_ci[0].toFixed(4)}–${model.test.repository_bootstrap_95_ci[1].toFixed(4)}`
-                      : 'Not reported'}
-                  </td>
-                  <td>{model.test.trace_count} / {model.test.group_count}</td>
-                </tr>
-              ))}
+              {report.models?.map((model) => {
+                const interval = model.test.repository_bootstrap_95_ci?.intervals?.average_precision
+                return (
+                  <tr key={model.name}>
+                    <td><strong className="model-name">{model.name.replaceAll('_', ' ')}</strong></td>
+                    <td>{model.test.average_precision.toFixed(4)}</td>
+                    <td>{model.test.roc_auc.toFixed(4)}</td>
+                    <td>{model.test.brier_score.toFixed(4)}</td>
+                    <td>{formatPercent(model.test.recall)}</td>
+                    <td>
+                      {interval
+                        ? `${interval[0].toFixed(4)}–${interval[1].toFixed(4)}`
+                        : 'Not reported'}
+                    </td>
+                    <td>{model.test.trace_count} / {model.test.group_count}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1677,22 +1684,266 @@ function ExperimentsPage() {
 }
 
 function SandboxPage() {
+  const [experiments, setExperiments] = useState<StoredSandboxExperiment[]>([])
+  const [runs, setRuns] = useState('100')
+  const [seed, setSeed] = useState('42')
+  const [faultRate, setFaultRate] = useState('0.3')
+  const [loadingHistory, setLoadingHistory] = useState(true)
+  const [running, setRunning] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [experimentError, setExperimentError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void getSandboxExperiments(1)
+      .then(({ items }) => {
+        if (active) setExperiments(items)
+      })
+      .catch((error: unknown) => {
+        if (active) setHistoryError(errorMessage(error))
+      })
+      .finally(() => {
+        if (active) setLoadingHistory(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const submitExperiment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const taskCount = Number(runs)
+    const taskSeed = Number(seed)
+    const injectedFaultRate = Number(faultRate)
+    if (!Number.isInteger(taskCount) || taskCount < 1 || taskCount > 200) {
+      setExperimentError('Choose between 1 and 200 tasks.')
+      return
+    }
+    if (!Number.isInteger(taskSeed) || taskSeed < 0 || taskSeed > 2_147_483_647) {
+      setExperimentError('Seed must be an integer between 0 and 2147483647.')
+      return
+    }
+    if (!Number.isFinite(injectedFaultRate) || injectedFaultRate < 0 || injectedFaultRate > 1) {
+      setExperimentError('Fault rate must be between 0 and 1.')
+      return
+    }
+
+    setRunning(true)
+    setExperimentError(null)
+    try {
+      const experiment = await createSandboxExperiment({
+        runs: taskCount,
+        seed: taskSeed,
+        fault_rate: injectedFaultRate,
+      })
+      setHistoryError(null)
+      setExperiments((current) => [
+        experiment,
+        ...current.filter((item) => item.experiment_id !== experiment.experiment_id),
+      ])
+    } catch (error) {
+      setExperimentError(errorMessage(error))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const latest = experiments[0]
   return (
-    <section className="panel sandbox-unavailable">
-      <div className="sandbox-lock">◇</div>
-      <div className="eyebrow">PHASE 8 · NOT AVAILABLE</div>
-      <h2>Recovery experiments are not enabled</h2>
-      <p>
-        AgentGuard is currently observational. This dashboard does not execute
-        tools or apply recovery actions. The isolated simulator and paired
-        evaluation must be implemented and validated before controls appear here.
-      </p>
-      <div className="sandbox-guardrails">
-        <span><i /> No external tool execution</span>
-        <span><i /> No unverified success claims</span>
-        <span><i /> No production mutation</span>
+    <div className="sandbox-page">
+      <section className="panel sandbox-control-panel">
+        <div className="panel-heading">
+          <div>
+            <div className="eyebrow">PHASE 8 · SYNTHETIC ONLY</div>
+            <h2>Paired recovery experiment</h2>
+            <p className="panel-description">
+              Compare control, shadow, and bounded heuristic policies on identical
+              seeded tasks. The learned arm runs only when this API has a loaded
+              model; abstentions and OOD scores never authorize recovery.
+            </p>
+          </div>
+          <span className="sandbox-synthetic-badge">NO REAL TOOLS</span>
+        </div>
+
+        <form className="sandbox-form" onSubmit={(event) => void submitExperiment(event)}>
+          <label>
+            Task count
+            <input
+              aria-label="Task count"
+              type="number"
+              min="1"
+              max="200"
+              step="1"
+              required
+              value={runs}
+              onChange={(event) => setRuns(event.target.value)}
+            />
+          </label>
+          <label>
+            Seed
+            <input
+              aria-label="Experiment seed"
+              type="number"
+              min="0"
+              max="2147483647"
+              step="1"
+              required
+              value={seed}
+              onChange={(event) => setSeed(event.target.value)}
+            />
+          </label>
+          <label>
+            Injected transient-fault rate
+            <select
+              aria-label="Fault rate"
+              value={faultRate}
+              onChange={(event) => setFaultRate(event.target.value)}
+            >
+              <option value="0">0%</option>
+              <option value="0.1">10%</option>
+              <option value="0.3">30%</option>
+              <option value="0.5">50%</option>
+              <option value="1">100%</option>
+            </select>
+          </label>
+          <button
+            className="primary-button sandbox-run-button"
+            type="submit"
+            disabled={running || loadingHistory}
+          >
+            {running ? 'Running synthetic experiment…' : 'Run paired experiment'}
+          </button>
+        </form>
+
+        <div className="sandbox-guardrails">
+          <span><i /> No external tool execution</span>
+          <span><i /> Writes are never retried</span>
+          <span><i /> Max 200 tasks · 20 steps each</span>
+        </div>
+        {historyError && (
+          <p className="sandbox-inline-error" role="alert">
+            Could not load saved experiments: {historyError}
+          </p>
+        )}
+        {experimentError && (
+          <p className="sandbox-inline-error" role="alert">
+            Could not run experiment: {experimentError}
+          </p>
+        )}
+      </section>
+
+      <section className="panel sandbox-results-panel" aria-live="polite">
+        <div className="panel-heading">
+          <div>
+            <div className="eyebrow">INDEPENDENT FINAL-STATE CHECKS</div>
+            <h2>Latest experiment</h2>
+          </div>
+          {latest && (
+            <span className="sandbox-experiment-id">
+              {formatTimestamp(latest.created_at)}
+            </span>
+          )}
+        </div>
+        {loadingHistory ? (
+          <LoadingState label="Loading saved sandbox experiments…" />
+        ) : latest ? (
+          <SandboxExperimentResults experiment={latest} />
+        ) : (
+          <EmptyState
+            title="No sandbox experiments saved"
+            message="Run a synthetic paired experiment to see its independently checked results here."
+          />
+        )}
+      </section>
+    </div>
+  )
+}
+
+function SandboxExperimentResults({
+  experiment,
+}: {
+  experiment: StoredSandboxExperiment
+}) {
+  const report: SandboxExperimentReport = experiment.result
+  const arms = Object.entries(report.arm_summaries)
+  const comparisons = Object.entries(report.paired_comparisons_vs_control)
+  return (
+    <>
+      <div className="sandbox-report-meta">
+        <span>{report.task_count} paired tasks</span>
+        <span>Seed {report.seed}</span>
+        <span>{formatPercent(report.fault_rate)} injected faults</span>
+        <span className="tag-synthetic">SYNTHETIC ONLY</span>
       </div>
-    </section>
+      <div className="table-scroll">
+        <table className="run-table sandbox-results-table">
+          <thead>
+            <tr>
+              <th scope="col">Arm</th>
+              <th scope="col">Success</th>
+              <th scope="col">Interventions / task</th>
+              <th scope="col">False stops</th>
+              <th scope="col">Learned model signals</th>
+            </tr>
+          </thead>
+          <tbody>
+            {arms.map(([name, summary]) => (
+              <tr key={name}>
+                <td>{name}</td>
+                <td>
+                  {summary.status === 'evaluated'
+                    ? `${summary.successes ?? 0}/${summary.episodes ?? 0} · ${formatPercent(summary.success_rate ?? null)}`
+                    : 'Unavailable'}
+                  {summary.status === 'unavailable' && summary.reason && (
+                    <small className="sandbox-unavailable-reason">{summary.reason}</small>
+                  )}
+                </td>
+                <td>
+                  {summary.status === 'evaluated'
+                    ? (summary.interventions_per_episode ?? 0).toFixed(2)
+                    : '—'}
+                </td>
+                <td>{summary.status === 'evaluated' ? summary.false_stops ?? 0 : '—'}</td>
+                <td>
+                  {name === 'learned' && summary.status === 'evaluated'
+                    ? `${summary.model_versions?.join(', ') || 'Loaded model'} · ${summary.model_score_steps ?? 0} usable · ${summary.model_abstentions ?? 0} abstain · ${summary.model_ood_steps ?? 0} OOD`
+                    : '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {comparisons.length > 0 && (
+        <div className="sandbox-comparisons">
+          <h3>Paired difference versus control</h3>
+          <div className="sandbox-comparison-grid">
+            {comparisons.map(([name, comparison]) => (
+              <article className="sandbox-comparison-card" key={name}>
+                <span>{name}</span>
+                <strong>
+                  {comparison.paired_success_difference > 0 ? '+' : ''}
+                  {(comparison.paired_success_difference * 100).toFixed(1)} pp
+                </strong>
+                <small>
+                  95% paired bootstrap CI: [
+                  {(comparison.paired_bootstrap_95_ci[0] * 100).toFixed(1)},
+                  {' '}{(comparison.paired_bootstrap_95_ci[1] * 100).toFixed(1)}] pp
+                </small>
+                <small>
+                  Recovered {comparison.recovered_control_failures}/
+                  {comparison.control_failures} control failures · harmed{' '}
+                  {comparison.harmed_control_successes} control successes
+                </small>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+      <ul className="sandbox-limitations">
+        {report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+      </ul>
+    </>
   )
 }
 

@@ -318,6 +318,13 @@ class RuntimeAPITests(unittest.TestCase):
             self.assertEqual(protected.get("/health/live").status_code, 200)
             self.assertEqual(protected.get("/v1/models").status_code, 401)
             self.assertEqual(
+                protected.post(
+                    "/v1/experiments/sandbox",
+                    json={"runs": 1},
+                ).status_code,
+                401,
+            )
+            self.assertEqual(
                 protected.get(
                     "/v1/models",
                     headers={"Authorization": "Bearer local-secret"},
@@ -325,6 +332,52 @@ class RuntimeAPITests(unittest.TestCase):
                 200,
             )
             protected.close()
+
+    def test_sandbox_experiments_are_bounded_synthetic_and_persisted(self):
+        created = self.client.post(
+            "/v1/experiments/sandbox",
+            json={"runs": 5, "seed": 11, "fault_rate": 1.0},
+        )
+        self.assertEqual(created.status_code, 201)
+        payload = created.json()
+        self.assertTrue(payload["result"]["synthetic"])
+        self.assertEqual(payload["result"]["task_count"], 5)
+        learned = payload["result"]["arm_summaries"]["learned"]
+        self.assertEqual(learned["status"], "evaluated")
+        self.assertIn("fixture@v1", learned["model_versions"])
+        self.assertGreater(learned["model_score_steps"], 0)
+
+        stored = self.client.get("/v1/experiments?limit=1").json()["items"][0]
+        self.assertEqual(stored["experiment_id"], payload["experiment_id"])
+        self.assertEqual(stored["result"], payload["result"])
+
+        too_many = self.client.post(
+            "/v1/experiments/sandbox",
+            json={"runs": 201},
+        )
+        unknown_field = self.client.post(
+            "/v1/experiments/sandbox",
+            json={"runs": 1, "execute": "not accepted"},
+        )
+        self.assertEqual(too_many.status_code, 422)
+        self.assertEqual(unknown_field.status_code, 422)
+
+    def test_sandbox_experiment_marks_learned_arm_unavailable_without_model(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            TestClient(
+                create_app(database_path=Path(directory) / "runtime.sqlite3")
+            ) as client,
+        ):
+            response = client.post(
+                "/v1/experiments/sandbox",
+                json={"runs": 1, "fault_rate": 0.0},
+            )
+
+        self.assertEqual(response.status_code, 201)
+        learned = response.json()["result"]["arm_summaries"]["learned"]
+        self.assertEqual(learned["status"], "unavailable")
+        self.assertEqual(learned["model_score_steps"], 0)
 
     def test_synthetic_replay_can_pause_resume_and_persist_scores(self):
         response = self.client.post(

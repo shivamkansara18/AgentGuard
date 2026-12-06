@@ -1,0 +1,26 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      AGENTGUARD_API_TOKEN: ${AGENTGUARD_API_TOKEN:?Set a 64-character hexadecimal token}
+    volumes:
+      - agentguard-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    environment:
+      AGENTGUARD_API_TOKEN: ${AGENTGUARD_API_TOKEN:?Set a 64-character hexadecimal token}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  agentguard-data:

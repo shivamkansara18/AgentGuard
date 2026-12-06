@@ -673,6 +673,29 @@ class SQLiteRunStore:
             for row in rows
         ]
 
+    def save_experiment(
+        self, experiment_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        if not experiment_id.strip():
+            raise ValueError("experiment_id must not be blank")
+        if payload.get("synthetic") is not True:
+            raise ValueError("sandbox experiment payload must be labeled synthetic")
+        created_at = _now()
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO experiments (experiment_id, payload_json, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (experiment_id, _json(payload), created_at),
+            )
+            connection.commit()
+        return {
+            "experiment_id": experiment_id,
+            "result": payload,
+            "created_at": created_at,
+        }
+
 
 def _event_payload(event: Event) -> dict[str, Any]:
     return {

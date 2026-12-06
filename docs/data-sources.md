@@ -67,7 +67,7 @@ and output checksums.
   validation: train 346, validation 54, calibration 50, test 50. The small
   sampled test split is not a research result or a frozen benchmark.
 
-## Cross-framework candidate, not yet imported
+## Cross-framework source inspection
 
 **NVIDIA Open-SWE-Traces**
 
@@ -78,9 +78,34 @@ and output checksums.
   solved, -1 unknown).
 - The dataset viewer could list the split, but its row endpoint failed with a
   Parquet scan limit: 635,670,603 bytes requested against a 300,000,000-byte
-  limit. The record schema, per-record license values, actual class balance,
-  and safe structured tool-call extraction are therefore unverified. It is not
-  yet part of the import pipeline.
+  limit. Direct downloads of four small pinned Parquet shards succeeded.
+  The published shard checksums matched. The 993 inspected records had
+  allowlisted license values and structured message roles, including
+  separate tool observations. The source labels its trajectories synthetic.
+  The project uses a bounded convenience cohort for a synthetic compatibility
+  check and keeps it outside the primary training pipeline.
+
+## Independent benchmark pilot
+
+The pilot uses GPT-5-mini rollouts recorded by mini-SWE-agent on the
+publisher's pinned Verified run set. Task statements and base commits come
+from the pinned Princeton task table. Each accepted repository license was
+verified at the corresponding base commit. Unclear, unavailable, and
+non-allowlisted licenses excluded the corresponding tasks.
+
+- [Pinned trajectory release](https://huggingface.co/datasets/tarsur385/swebench-verified-trajectories/tree/773748a7c1222e8a642a7059821498e14293562a)
+- [Pinned Verified task table](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)
+
+The preselection ranked task IDs by a fixed hash, limited each repository
+to three tasks, and removed repositories and task IDs found in any internal
+split. The frozen pilot comprises 15 generated agent trajectories over seven
+repositories. Harness outcomes are kept offline. The evaluation uses only
+the task statement and four structured tool observations per trajectory.
+
+The pinned multilingual Rust rollout shard was also inspected. Its 43
+records spanned seven repositories disjoint from the internal sample.
+One run was marked resolved. This shard remains a candidate and has no
+evaluation result.
 
 ## Interpretation and limitations
 

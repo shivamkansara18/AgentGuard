@@ -28,6 +28,7 @@ def make_sequence_windows(
     *,
     max_context: int = 128,
     stride: int = 64,
+    history_shuffle_seed: int | None = None,
 ) -> tuple[SequenceWindow, ...]:
     """Cover every nonterminal prefix once with bounded causal context."""
     if max_context < 1:
@@ -42,6 +43,11 @@ def make_sequence_windows(
         if eligible:
             rows_by_run[run_id].append(row_index)
 
+    rng = (
+        np.random.default_rng(history_shuffle_seed)
+        if history_shuffle_seed is not None
+        else None
+    )
     windows: list[SequenceWindow] = []
     for run_id, indices in rows_by_run.items():
         row_indices = np.asarray(indices, dtype=np.int64)
@@ -55,6 +61,12 @@ def make_sequence_windows(
             context_rows = row_indices[context_start:target_end]
             local_target_start = target_start - context_start
             local_target_end = target_end - context_start
+            if rng is not None and local_target_start > 1:
+                # All shuffled rows precede every target in this window.
+                history = rng.permutation(context_rows[:local_target_start])
+                context_rows = np.concatenate(
+                    (history, context_rows[local_target_start:])
+                )
             target_mask = np.zeros(len(context_rows), dtype=np.bool_)
             target_mask[local_target_start:local_target_end] = True
             sample_weights = np.zeros(len(context_rows), dtype=np.float32)

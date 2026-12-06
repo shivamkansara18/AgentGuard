@@ -13,59 +13,94 @@ AgentGuard is a research monitor, not an authorization system or a safety
 guarantee. A risk prediction is a signal, not proof of an error or evidence
 that a recovery action will work.
 
-## Platform capabilities
+## Project at a glance
 
-The current implementation includes the data, modeling, runtime, SDK, and
-dashboard foundation:
+**Status:** Verified local release candidate. The API, SDK, dashboard,
+synthetic replay, and sandbox run end to end. Representative independent
+evaluation and remote CI on this candidate remain release gates.
 
-- Pinned, license-checked trace ingestion with checksums, rejection reports,
-  redaction, and repository/task-disjoint splits.
-- Incremental prefix features and train-only preprocessing, with outcomes
-  separated from online model inputs.
-- Empirical, heuristic, logistic, gradient-boosted, GRU, and causal
-  Transformer baselines; calibration, OOD detection, evidence, and explicit
-  abstention/unavailable states.
-- A localhost FastAPI service with ordered, idempotent event ingestion,
-  SQLite persistence, resumable SSE, hash-verified model loading, synthetic
-  replay, and sync/async Python clients.
-- A data-backed dashboard for run metrics, search and filters, run details,
-  risk timelines, verified evaluation reports, and text-only synthetic replay.
+AgentGuard addresses a practical observability problem for agent systems:
+operators often learn that a run failed only after it ends. AgentGuard
+scores the current prefix, streams the score to an operator dashboard,
+and abstains when the input falls outside its fitted coverage. The same
+trace can be replayed to investigate what the monitor observed at each step.
 
-The wider product scope also includes a deterministic fictional
-inventory/order simulator, independently evaluated bounded recovery policies,
-paired control/shadow/intervention experiments, and reproducible research and
-release artifacts. Those simulator and research-release components are not
-part of the current implementation. See [PLAN.md](PLAN.md) for the phase gates
-and [STATUS.md](STATUS.md) for verified commands and results. The full
-implementation contract is
-[AgentGuard_Implementation_Spec.md](AgentGuard_Implementation_Spec.md).
+| Engineering outcome | Verified result |
+|---|---|
+| Reproducible data pipeline | Scanned 80,036 pinned source rows, normalized 500 licensed traces, and exported 45 checksummed artifacts from raw import through evaluation |
+| Leakage control | Repository and task separation before prefix generation, with train-only preprocessing and separate validation and calibration splits |
+| Local runtime | FastAPI, SQLite WAL, ordered and idempotent ingestion, resumable SSE, sync/async Python SDK, and hash-verified model loading |
+| Operator workflow | React and TypeScript dashboard for live metrics, run timelines, score evidence, report inspection, and synthetic replay |
+| Reliability checks | 87 Python tests with optional extras, 8 Playwright tests, live model-backed Docker smoke, and 73 files verified across 8 release manifests |
 
-The available public-data sample contains 500 observation-only traces and the
-held-out split has 7 independent repository groups. It is a pipeline fixture,
-not a representative benchmark; reported results are exploratory and do not
-establish generalization.
+[Research report](docs/RESEARCH_REPORT.md) · [Verified status](STATUS.md) ·
+[Architecture diagram](docs/RESEARCH_REPORT.md#data-and-experimental-protocol) ·
+[Implementation plan](PLAN.md)
 
-## Requirements and quick start
+## Evaluation results
 
-- Python 3.11 or newer (the specification's baseline is Python 3.11).
-- Node.js 20.19+ or 22.12+ with npm for the optional dashboard.
-- No network, credentials, public datasets, or model downloads are needed for
-  the initial tests.
+The reproduced Nebius pipeline used **500 observation-only traces** and
+**12,000 prefixes**. The repository-disjoint split used seed 42 and allocated
+346 runs to training, 54 to validation, 50 to calibration, and 50 to test.
+The test reports cover **1,452 nonterminal prefixes across seven repositories**.
+Metrics weight each run equally. The test set's run-weighted failure
+prevalence was 80%, so the always-failure classifier reached 80% accuracy.
+
+| Model | Average precision | ROC AUC | Brier score |
+|---|---:|---:|---:|
+| Empirical training prior | 0.8000 | 0.5000 | 0.1600 |
+| Fixed observable heuristic | 0.8618 | 0.6295 | 0.4572 |
+| Prefix length only | 0.8654 | 0.5943 | 0.1580 |
+| Logistic regression | 0.9559 | 0.8489 | 0.1336 |
+| Histogram gradient boosting | 0.9533 | 0.8311 | 0.1762 |
+| GRU | **0.9590** | **0.8687** | **0.1061** |
+| Causal Transformer | 0.9117 | 0.7413 | 0.1496 |
+
+These are raw held-out scores from the pinned raw-data reproduction.
+Higher average precision and ROC AUC indicate better ranking. Lower Brier
+score indicates better probability accuracy. At a 0.50 cutoff, the GRU
+reached **86.5% run-weighted accuracy** and logistic regression reached
+**80.2%**. A separate offline logistic experiment selected its cutoff on
+validation and reached **84.1%** test accuracy with **97.6% failure recall**.
+That cutoff experiment was exploratory and did not change the deployed policy.
+
+- **Evaluation settings:** pinned MiniLM text embeddings with 384 dimensions,
+  128-prefix temporal windows with stride 64, validation-only checkpoint
+  selection, calibration-only temperature and alert thresholds, 25%/50%/75%
+  relative checkpoints, and 1,000 repository-bootstrap resamples.
+- **Runtime parity:** on 641 matched held-out prefixes, the corrected
+  deployed logistic scorer produced 579 usable scores and 62 abstentions,
+  with zero disagreements against offline abstention decisions.
+- **Serving tradeoff:** the local CPU-encoder observation workload measured
+  event p95 of 235 ms at concurrency 1, 904 ms at concurrency 4, and
+  3,461 ms at concurrency 16. Those timing runs preceded the OOD parity fix.
+- **Intervention finding:** on 200 matched fictional tasks, the learned arm
+  made no recovery recommendations and matched control at 130 successes.
+- **External coverage:** the frozen mini-SWE-agent pilot yielded one usable
+  score out of 15 across seven independent repositories. This is too few
+  to estimate external accuracy. The internal scores are exploratory.
+
+[Data card](docs/DATA_CARD.md) · [Model card](docs/MODEL_CARD.md) ·
+[Reproduce the evaluation](docs/REPRODUCIBILITY.md)
+
+## Quick start
+
+Use Python 3.11 or 3.14 with `uv`, and Node.js 22.12+ with npm for the
+dashboard. After dependency installation, the offline checks use synthetic
+fixtures and require no model or dataset downloads.
 
 ```bash
-make test
-make smoke
+uv sync --locked --extra api
+make test smoke lint
 ```
 
-For an editable install and console script:
-
-```bash
-python3 -m pip install -e .
-agentguard smoke
-```
-
-The smoke check prints that its input is synthetic and validates only schema
-and redaction behavior. It does not train a model or report predictive metrics.
+Start the API with `make serve`. In a second terminal, run
+`npm ci --prefix frontend` and `make dashboard`, then open the URL printed
+by Vite. With the API running, `make demo` creates two synthetic replays and
+a paired sandbox experiment. The default API reports learned scoring as
+unavailable until you supply verified model and feature artifacts. See
+[the demo walkthrough](#two-minute-demo) and
+[model-backed deployment](docs/DEPLOYMENT.md).
 
 ## Phase 1: opt-in public data import
 
@@ -311,8 +346,8 @@ with AgentGuardClient("http://127.0.0.1:8000") as client:
 Optional SDK fail-open mode writes redacted event JSONL locally and explicitly
 abstains. It stays offline after a transport failure; it does not automatically
 replay or finalize those events. Reconcile the logged sequence before resuming
-remote ingestion. This is not a guarantee of delivery. Sandbox-only recovery
-policy evaluation is not included in the current implementation.
+remote ingestion. Recovery policy evaluation runs in the separate synthetic
+sandbox.
 
 ## Phase 7: local dashboard
 
@@ -325,7 +360,7 @@ checksummed temporal report and labels its small-sample results exploratory.
 
 The Replay Lab uses explicitly synthetic, text-only fixtures. Pause, resume,
 single-event step, seek, and speed controls do not execute fixture text or
-perform agent actions. The Sandbox Lab is visibly unavailable until Phase 8.
+perform agent actions. The synthetic Sandbox Lab is documented in Phase 8 below.
 
 Start the API in one terminal with `make serve`, then start the dashboard in
 another:
@@ -342,46 +377,96 @@ replace a missing model with a heuristic. Run the frontend checks with
 Playwright needs its Chromium browser installed once with
 `cd frontend && npx playwright install chromium`.
 
-## Simulator and research-release scope
+### Two-minute demo
 
-The full system is intended to close the loop between observing a run and
-testing whether a bounded recommendation helps:
+Start the local API and dashboard as above. For learned scores, start the API
+with the verified model and feature directories documented in
+[Local deployment](docs/DEPLOYMENT.md).
 
-- **Deterministic simulator:** a fictional inventory/order environment with
-  structured, permission-checked tools, seeded initial state, explicit task
-  predicates, fixed fault schedules, and a bounded step budget. A scripted
-  agent follows only observable rules; an optional provider-backed adapter
-  requires explicit opt-in. The agent cannot read evaluator ground truth. The
-  simulator has no real accounts, external network access, or filesystem
-  access outside its temporary workspace.
-- **Bounded recovery policy:** shadow monitoring by default, with observable
-  recommendations such as warn, safe idempotent retry, evidence-based replan,
-  human review, or stop. Policy thresholds, cooldowns, action budgets,
-  allowlists, model versions, and applied actions are auditable. A prediction
-  never grants permission to call a tool. Scoring proposed actions before
-  execution is a separate mode and requires its own validation.
-- **Paired intervention study:** compare control, shadow, heuristic, and
-  learned-policy arms on matched tasks, seeds, agent settings, and resource
-  budgets. An independent evaluator checks final simulated state. Report paired
-  success and recovery, harmed-success count, interventions, cost, tokens,
-  latency, false stops, and uncertainty intervals; replay alone is not evidence
-  of recovery benefit.
-- **Operator and experiment views:** a read-only policy/model view, sandbox-only
-  threshold overrides, live seeded scenarios, and downloadable per-run and
-  aggregate experiment results in JSON/CSV.
-- **Research and release artifacts:** cross-framework/domain evaluation when
-  source schemas and licenses are verified; feature/model ablations, shuffled
-  label checks, calibration and early-warning metrics; reproducible configs,
-  data/model cards, checksums, explicit retention/deletion rules, and JSON/CSV
-  experiment exports. Profile preprocessing, inference latency, throughput,
-  memory, and artifact size; document measured results rather than treating
-  performance targets as achieved results. Optional OpenTelemetry integration,
-  containerized API/UI startup, and health checks belong to release packaging.
+```bash
+make demo
+```
 
-These are defined product capabilities, not claims that the simulator,
-intervention study, cross-domain evaluation, or deployment packaging already
-exists. The current runtime remains observational, and the dashboard marks
-the sandbox lab unavailable.
+The command replays two fictional traces, records their fixture outcomes
+after replay, runs a paired sandbox experiment, and displays the availability
+of the checksum-verified temporal report. It stores the synthetic runs and
+experiment in the connected local database.
+
+1. Open Runs and inspect the two synthetic replays. The timeline shows the
+   stored observations, score status, and fixture outcome.
+2. Open Replay Lab and play or step through the failing fixture. Inspect the
+   evidence panel. New OOD scores identify whether the embedding distance
+   or missing-feature cutoff triggered the abstention.
+3. Open Sandbox Lab and view the paired experiment. Open Experiments to
+   inspect the evaluation report and its sample limitations.
+
+## Phase 8: isolated synthetic recovery experiments
+
+The dependency-light simulator runs only fictional in-memory inventory/order
+tasks. Its fixed tool allowlist includes order lookup, item listing, policy
+lookup, reservation/cancellation, simulated shipping updates, status checks,
+and task completion. Task seeds and injected-fault schedules are shared
+between isolated arm copies; each episode is capped at 20 tool calls. The
+scripted agent receives only the task request and tool results. An independent
+evaluator checks final simulated state.
+
+- **Bounded policies:** control, shadow, and heuristic arms are available. The
+  optional learned arm runs only when a runtime scorer is configured.
+  Automatic retry is limited to explicitly allowlisted reads; failed writes
+  stop rather than retry. The default budget is two interventions per run with
+  a three-step cooldown. Decision audits include recommendations, reasons,
+  model version/score/status and OOD state when available, and applied action.
+- **Paired report:** run 200 matched scenarios by default using
+  `make sandbox-experiment`, or customize it with:
+
+  ```bash
+  uv run --locked python -m agentguard sandbox experiment \
+    --runs 200 --seed 42 \
+    --output data/processed/sandbox-experiment.json
+  ```
+
+  The command writes a JSON report and SHA-256 manifest. Reports include
+  paired success differences, bootstrap intervals, recovery among control
+  failures, harmed control successes, interventions, false stops, and per-run
+  audit details. Cost, provider tokens, and external-agent latency are not
+  measured. Outputs are synthetic simulator evidence only, not public-data
+  benchmark results.
+- **Dashboard Sandbox Lab:** set task count, seed, and injected-fault rate,
+  launch the local paired experiment, and inspect persisted arm summaries and
+  paired differences. API requests are capped at 200 tasks and overlapping
+  requests within one API process are rejected. The dashboard runs the learned
+  arm only when the API was started with a scorer; its summary includes usable
+  score, abstention, OOD, and model-version counts.
+- **Learned arm:** the API can load verified model and feature artifacts with
+  `--model-dir` and `--features-dir` (see the serve example above). If no scorer
+  is configured, the arm is reported as unavailable; no heuristic is
+  substituted. Runtime abstention/OOD also prevents a model-driven action. The
+  sandbox CLI accepts the same artifact flags for direct runs:
+
+  ```bash
+  uv run --locked python -m agentguard sandbox experiment \
+    --runs 200 --seed 42 \
+    --output data/processed/sandbox-experiment-learned.json \
+    --model-dir data/processed/baselines \
+    --features-dir data/processed/features
+  ```
+
+  In the recorded 200-task run, the loaded logistic model produced 564 usable
+  scores and no abstentions/OOD, but issued no recovery recommendations. The
+  learned arm matched control at 130/200 successes (paired difference 0.00,
+  95% bootstrap interval [0.00, 0.00]); this is a synthetic diagnostic, not
+  evidence of real-agent effectiveness.
+
+The simulator has no real accounts, external network, or external tool
+execution. Its data is not used as public-trace evidence or training data.
+Research outputs include feature and sequence ablations, calibration,
+deployment profiles, and JSON/CSV sandbox exports. Open work includes
+representative cross-framework evaluation, broader deployment validation,
+and remote CI on the release candidate. [Research report](docs/RESEARCH_REPORT.md)
+
+The runtime monitoring endpoints remain observational; the sandbox experiment
+endpoint runs only the local synthetic simulator. The dashboard never connects
+these simulated interventions to a live agent or external tool.
 
 ## Data and safety
 
@@ -396,8 +481,84 @@ must remain local and allowlisted.
 
 `uv sync --locked` installs the locked development dependencies. `make test`
 runs the unit suite with API tests enabled, `make smoke` performs the offline
-synthetic check, `make lint` checks Ruff, and `make serve` starts a local API
-without loading a model. `make data-import` explicitly starts the
+synthetic check, `make lint` checks Ruff, `make serve` starts a local API
+without loading a model, and `make sandbox-experiment` runs the isolated
+200-task synthetic experiment. `make sandbox-export` additionally writes a
+task-level CSV export. `make profile-runtime` measures local artifact loading
+and synthetic per-score latency and writes a checksummed JSON report.
+`make profile-api` starts an ephemeral loopback API and measures health,
+run-plus-event, event HTTP, and server-side score latency with a checksummed JSON
+report. It explicitly reports missing-model or abstaining outcomes.
+`make profile-repeat` repeats the runtime and API profiles three times and
+writes a second-level checksummed aggregate report for observed variation.
+`make profile-preprocessing` measures verified-schema prefix transformation
+and dense-vector construction and writes a checksummed JSON report.
+`make data-import` explicitly starts the
 network-backed public-data import. For scoring, pass the trained artifact
 directories as shown above; no command substitutes a heuristic for a missing
 model. Frontend targets are documented in the Phase 7 section.
+
+## Local Docker deployment
+
+The Compose stack publishes the API and dashboard on host loopback. Generate
+a local bearer token before starting the stack:
+
+```bash
+export AGENTGUARD_API_TOKEN="$(openssl rand -hex 32)"
+docker compose up --build
+```
+
+- Dashboard: `http://127.0.0.1:8080`
+- API: `http://127.0.0.1:8000`
+- Live health: `http://127.0.0.1:8000/health/live`
+- SQLite runtime data: persisted in the `agentguard-data` named volume
+
+Direct API requests require the bearer token except for liveness. The
+dashboard proxy supplies the token for browser requests.
+
+Stop and remove containers with `docker compose down`. The API starts without
+a runtime model and reports availability explicitly. Adding model artifacts
+uses the optional `docker-compose.model.yml` overlay to mount verified,
+checksummed model and feature directories read-only.
+
+Release procedures are documented in [Reproducibility](docs/REPRODUCIBILITY.md)
+and [Local deployment](docs/DEPLOYMENT.md). The
+[research report](docs/RESEARCH_REPORT.md) records the exploratory results
+and remaining evaluation limits.
+
+
+## Push this checkout to GitHub
+
+The existing `origin` points to
+[`shivamkansara18/AgentGuard`](https://github.com/shivamkansara18/AgentGuard).
+From the project root, verify the remote and review the working changes.
+
+```bash
+git branch --show-current
+git remote -v
+git status --short
+git diff --check
+```
+
+Stage the project files, then inspect what will be committed. The ignore
+rules cover local credentials, SQLite files, generated data, model
+artifacts, and installed dependencies. Check the staged list for anything
+you did not intend to publish.
+
+```bash
+git add -A
+git diff --cached --stat
+git diff --cached --name-only
+```
+
+Once the staged list looks right, commit and push from the current `main`
+branch. Sign in with an account that has write access if Git prompts you.
+
+```bash
+git commit -m "Complete AgentGuard local release candidate"
+git push -u origin main
+```
+
+After pushing, open the repository's **Actions** tab to verify the Python
+matrix and dashboard browser checks. If the push is rejected because the
+remote moved, fetch and review the incoming commits before retrying.

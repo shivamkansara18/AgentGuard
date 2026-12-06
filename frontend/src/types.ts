@@ -100,7 +100,9 @@ export interface TemporalReport {
       prefix_count: number
       trace_count: number
       group_count: number
-      repository_bootstrap_95_ci?: [number, number]
+      repository_bootstrap_95_ci?: {
+        intervals: { average_precision?: [number, number] | null }
+      }
     }
   }[]
   limitations?: string[]
@@ -122,4 +124,52 @@ export interface CreateReplayResponse {
   run_id: string
   status: 'running'
   synthetic: true
+}
+
+export interface SandboxArmSummary {
+  status: 'evaluated' | 'unavailable'
+  reason?: string
+  episodes?: number
+  successes?: number
+  failures?: number
+  success_rate?: number | null
+  interventions?: number
+  interventions_per_episode?: number | null
+  false_stops?: number
+  mean_steps?: number | null
+  model_score_steps?: number
+  model_abstentions?: number
+  model_ood_steps?: number
+  model_versions?: string[]
+}
+
+export interface SandboxPairedComparison {
+  paired_episodes: number
+  paired_success_difference: number
+  paired_bootstrap_95_ci: [number, number]
+  recovered_control_failures: number
+  control_failures: number
+  recovery_rate_among_control_failures: number | null
+  harmed_control_successes: number
+}
+
+export interface SandboxExperimentReport {
+  schema_version: string
+  synthetic: true
+  seed: number
+  task_count: number
+  fault_rate: number
+  arm_summaries: Record<string, SandboxArmSummary>
+  paired_comparisons_vs_control: Record<string, SandboxPairedComparison>
+  limitations: string[]
+}
+
+export interface StoredSandboxExperiment {
+  experiment_id: string
+  result: SandboxExperimentReport
+  created_at: string
+}
+
+export interface SandboxExperimentsResponse {
+  items: StoredSandboxExperiment[]
 }

@@ -138,6 +138,12 @@ class ReplayControlRequest(StrictRequest):
         return self
 
 
+class SandboxExperimentRequest(StrictRequest):
+    runs: int = Field(default=100, ge=1, le=200)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    fault_rate: float = Field(default=0.3, ge=0.0, le=1.0)
+
+
 def create_app(
     *,
     database_path: Path = Path("data/runtime/agentguard.sqlite3"),
@@ -158,6 +164,7 @@ def create_app(
     app.state.reports_dir = reports_dir
     app.state.replay_tasks = {}
     lock_guard = Lock()
+    sandbox_experiment_lock = Lock()
     run_locks: dict[str, RLock] = {}
 
     def run_lock(run_id: str) -> RLock:
@@ -646,6 +653,28 @@ def create_app(
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         return {"items": store.experiments(limit=limit, offset=offset)}
+
+    @app.post("/v1/experiments/sandbox", status_code=201)
+    def create_sandbox_experiment(
+        body: SandboxExperimentRequest,
+    ) -> dict[str, Any]:
+        if not sandbox_experiment_lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=409,
+                detail="a sandbox experiment is already running",
+            )
+        try:
+            from agentguard.sandbox.experiments import run_paired_experiment
+
+            report = run_paired_experiment(
+                count=body.runs,
+                seed=body.seed,
+                fault_rate=body.fault_rate,
+                scorer=app.state.scorer,
+            )
+            return store.save_experiment(str(uuid.uuid4()), report)
+        finally:
+            sandbox_experiment_lock.release()
 
     return app
 

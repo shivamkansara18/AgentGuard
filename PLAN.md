@@ -54,12 +54,31 @@ its acceptance gate passes; a working scaffold alone is not completion.
   [STATUS.md](STATUS.md).
 - [x] **Phase 7 — Dashboard:** API-backed overview and run explorer, persisted
   run details and SSE scores, synthetic replay controls, checksummed evaluation
-  report, responsive layout, and end-to-end UI tests. The sandbox page clearly
-  marks Phase 8 recovery experiments as unavailable.
-- [ ] **Phase 8 — Sandbox evaluation:** bounded recovery policies and paired,
-  independently evaluated simulator experiments.
-- [ ] **Phase 9 — Research/release:** external evaluation, ablations,
-  benchmarking, model card, reproducibility artifacts, and deployment docs.
+  report, responsive layout, and end-to-end UI tests. Phase 8 now adds a
+  dedicated synthetic experiment panel.
+- [x] **Phase 8 — Sandbox evaluation (synthetic scope):** deterministic
+  fictional simulator, bounded policies, paired experiment CLI, persistence,
+  and dashboard controls are implemented and tested. A hash-verified runtime
+  scorer was evaluated on 200 matched synthetic tasks and its audit reviewed.
+  It issued no recovery recommendations and matched control; this does not
+  establish real-agent effectiveness. See [STATUS.md](STATUS.md).
+- [ ] **Phase 9 — Research/release (partially implemented):** data and model
+  cards, sandbox exports, runtime and preprocessing profiles, fixed logistic
+  feature ablations, the temporal context sweep, a causal shuffled-history
+  comparison replicated across three seeds, release guides, and loopback
+  Compose packaging are implemented. Offline checks passed in a clean local
+  checkout with the current changes applied, and the model-free Compose
+  stack passed live checks. The model-backed stack was profiled with
+  synthetic traffic with and without the pinned encoder and with held-out
+  observations from the existing sample. Runtime OOD parity was restored and
+  verified on those prefixes. The exploratory pipeline was reproduced from
+  pinned raw inputs and exported with checksums. A synthetic cross-framework
+  compatibility check, a bounded repository-disjoint Verified pilot, and
+  a fixed ensemble comparison are recorded. The runnable demo and persisted
+  OOD evidence passed a live local check. The local candidate source archive,
+  clean-checkout checks, and release artifact audit are ready.
+  Representative external evaluation, broader deployment profiling,
+  remote CI, and release remain open.
 
 ## Phase 0 environment notes
 

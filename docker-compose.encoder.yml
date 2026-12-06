@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      args:
+        WITH_ENCODER: "1"
+    environment:
+      HF_HOME: /data/huggingface
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    command:
+      - agentguard
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --database
+      - /data/runtime/agentguard.sqlite3
+      - --model-dir
+      - /models/baselines
+      - --features-dir
+      - /models/features
+      - --with-encoder
+      - --device
+      - cpu
+    healthcheck:
+      start_period: 180s

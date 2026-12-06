@@ -129,6 +129,9 @@ def train_and_evaluate_temporal_models(
     max_epochs: int = 30,
     patience: int = 5,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    max_context: int = DEFAULT_MAX_CONTEXT,
+    stride: int = DEFAULT_STRIDE,
+    shuffle_history: bool = False,
 ) -> dict[str, Any]:
     """Train temporal models, select by validation AP, and evaluate test once."""
     if max_epochs < 1:
@@ -137,6 +140,11 @@ def train_and_evaluate_temporal_models(
         raise ValueError("patience must be positive")
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
+
+    if max_context < 1 or not 1 <= stride <= max_context:
+        raise ValueError(
+            "context must be positive and stride must be between 1 and context"
+        )
 
     selected_device = _resolve_device(device)
     artifacts = load_feature_artifacts(
@@ -147,8 +155,24 @@ def train_and_evaluate_temporal_models(
     validation = artifacts.splits["validation"]
     calibration = artifacts.splits["calibration"]
     test = artifacts.splits["test"]
-    train_windows = make_sequence_windows(train)
-    validation_windows = make_sequence_windows(validation)
+    history_shuffle_seed = seed if shuffle_history else None
+    windows = {
+        name: make_sequence_windows(
+            dataset,
+            max_context=max_context,
+            stride=stride,
+            history_shuffle_seed=history_shuffle_seed,
+        )
+        for name, dataset in artifacts.splits.items()
+    }
+    train_windows = windows["train"]
+    validation_windows = windows["validation"]
+    test_windows = windows["test"]
+    calibration_windows = windows["calibration"]
+    if not test_windows or not calibration_windows:
+        raise ValueError(
+            "test and calibration must contain labeled nonterminal prefixes"
+        )
     if not train_windows or not validation_windows:
         raise ValueError(
             "train and validation must contain labeled nonterminal prefixes"
@@ -173,7 +197,7 @@ def train_and_evaluate_temporal_models(
         model = build_temporal_model(
             model_name,
             input_size=train.features.shape[1],
-            max_context=DEFAULT_MAX_CONTEXT,
+            max_context=max_context,
         ).to(selected_device)
         best_state, best_epoch, best_validation_ap = _fit_model(
             model,
@@ -190,15 +214,9 @@ def train_and_evaluate_temporal_models(
         validation_scores = _predict_dataset(
             model, validation, validation_windows, selected_device, batch_size
         )
-        test_windows = make_sequence_windows(test)
-        if not test_windows:
-            raise ValueError("test split has no labeled nonterminal prefixes")
         test_scores = _predict_dataset(
             model, test, test_windows, selected_device, batch_size
         )
-        calibration_windows = make_sequence_windows(calibration)
-        if not calibration_windows:
-            raise ValueError("calibration split has no labeled nonterminal prefixes")
         calibration_scores = _predict_dataset(
             model, calibration, calibration_windows, selected_device, batch_size
         )
@@ -213,8 +231,9 @@ def train_and_evaluate_temporal_models(
             "architecture": model_name,
             "input_size": int(train.features.shape[1]),
             "hidden_size": DEFAULT_HIDDEN_SIZE,
-            "max_context": DEFAULT_MAX_CONTEXT,
-            "window_stride": DEFAULT_STRIDE,
+            "max_context": max_context,
+            "window_stride": stride,
+            "history_shuffle_seed": history_shuffle_seed,
             "batch_size": batch_size,
             "optimizer": "AdamW",
             "learning_rate": 0.0003,
@@ -290,14 +309,18 @@ def train_and_evaluate_temporal_models(
         "calibration_split_used": True,
         "test_set_policy": "architectures and checkpoints selected using validation only; test evaluated once",
         "context_policy": {
-            "max_context_prefixes": DEFAULT_MAX_CONTEXT,
-            "target_stride": DEFAULT_STRIDE,
+            "max_context_prefixes": max_context,
+            "target_stride": stride,
+            "history_shuffle_seed": history_shuffle_seed,
+            "history_order": "shuffled before target block"
+            if shuffle_history
+            else "chronological",
             "prefix_coverage": "each labeled nonterminal prefix is scored exactly once",
             "terminal_prefixes": "excluded",
         },
         "training": _sequence_split_summary(train, train_windows),
         "validation": _sequence_split_summary(validation, validation_windows),
-        "test": _sequence_split_summary(test, make_sequence_windows(test)),
+        "test": _sequence_split_summary(test, test_windows),
         "metrics": {
             "primary": "run-weighted average precision on labeled nonterminal prefixes",
             "additional": [
@@ -511,6 +534,7 @@ def _sequence_split_summary(
             ).sum()
         ),
         "sequence_window_count": len(windows),
+        "longest_window_prefixes": max(len(window.row_indices) for window in windows),
     }
 
 

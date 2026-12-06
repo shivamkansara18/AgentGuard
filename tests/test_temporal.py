@@ -46,6 +46,62 @@ class TemporalWindowTests(unittest.TestCase):
             1.0,
         )
 
+    def test_context_sweep_keeps_targets_and_weights_fixed(self):
+        dataset = make_dataset()
+        for context in (32, 64, 128):
+            with self.subTest(context=context):
+                windows = make_sequence_windows(dataset, max_context=context, stride=16)
+                self.assertEqual(
+                    max(len(window.row_indices) for window in windows), context
+                )
+                target_rows = np.concatenate(
+                    [window.row_indices[window.target_mask] for window in windows]
+                )
+                weights = np.concatenate(
+                    [window.sample_weights[window.target_mask] for window in windows]
+                )
+                np.testing.assert_array_equal(
+                    target_rows, np.arange(len(dataset.labels))
+                )
+                np.testing.assert_allclose(weights, 1 / len(dataset.labels))
+
+    def test_shuffle_preserves_causal_history_membership_and_targets(self):
+        dataset = make_dataset()
+        ordered = make_sequence_windows(dataset, max_context=32, stride=16)
+        shuffled = make_sequence_windows(
+            dataset, max_context=32, stride=16, history_shuffle_seed=0
+        )
+        repeated = make_sequence_windows(
+            dataset, max_context=32, stride=16, history_shuffle_seed=0
+        )
+        changed = 0
+        for control, treatment, repeat in zip(ordered, shuffled, repeated, strict=True):
+            np.testing.assert_array_equal(treatment.row_indices, repeat.row_indices)
+            np.testing.assert_array_equal(treatment.target_mask, control.target_mask)
+            np.testing.assert_array_equal(
+                treatment.sample_weights, control.sample_weights
+            )
+            np.testing.assert_array_equal(treatment.labels, control.labels)
+            np.testing.assert_array_equal(
+                treatment.features, dataset.features[treatment.row_indices]
+            )
+            target = treatment.target_mask
+            np.testing.assert_array_equal(
+                treatment.row_indices[target], control.row_indices[target]
+            )
+            self.assertCountEqual(
+                treatment.row_indices[~target], control.row_indices[~target]
+            )
+            self.assertTrue(
+                np.all(
+                    treatment.row_indices[~target] < treatment.row_indices[target][0]
+                )
+            )
+            changed += int(
+                not np.array_equal(treatment.row_indices, control.row_indices)
+            )
+        self.assertGreater(changed, 0)
+
     def test_windows_reject_invalid_context_and_stride(self):
         dataset = make_dataset()
 

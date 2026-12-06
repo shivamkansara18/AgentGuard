@@ -8,6 +8,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from struct import Struct
 from typing import Any
 
 from agentguard.data.schema import Event
@@ -15,6 +16,8 @@ from agentguard.features.builder import FEATURE_NAMES, FeatureRow, PrefixStream
 from agentguard.features.embeddings import EmbeddingCache, TextEncoder
 from agentguard.features.preprocessing import FeaturePreprocessor
 from agentguard.runtime.policy import decide_alert
+
+_FLOAT32 = Struct("<f")
 
 
 class ScoringUnavailable(RuntimeError):
@@ -31,6 +34,7 @@ class RuntimePrediction:
     model_version: str
     feature_version: str
     uncertainty: None = None
+    ood_causes: tuple[str, ...] = ()
 
 
 class RuntimeScorer:
@@ -300,13 +304,16 @@ class RuntimeScorer:
             )
             / len(self.embedding_columns)
         )
-        missing_rate = 1.0 - math.fsum(
-            vector[column] for column in self.observed_columns
-        ) / len(self.observed_columns)
-        is_ood = (
-            distance > self.distance_threshold
-            or missing_rate > self.missing_rate_threshold
+        missing_rate = _missing_feature_rate(vector, self.observed_columns)
+        ood_causes = tuple(
+            name
+            for name, value, cutoff in (
+                ("embedding_distance", distance, self.distance_threshold),
+                ("missing_feature_rate", missing_rate, self.missing_rate_threshold),
+            )
+            if value > cutoff
         )
+        is_ood = bool(ood_causes)
         decision = decide_alert(
             probability,
             warning_threshold=self.warning_threshold,
@@ -318,6 +325,10 @@ class RuntimeScorer:
         ]
         if is_ood:
             reasons.append({"code": "OOD", "event_ids": [latest.event_id]})
+            reasons.extend(
+                {"code": f"OOD_{cause.upper()}", "event_ids": [latest.event_id]}
+                for cause in ood_causes
+            )
         recommendations = {
             "no_alert": "CONTINUE",
             "warn": "WARN",
@@ -334,6 +345,7 @@ class RuntimeScorer:
             reasons=tuple(reasons),
             model_version=self.model_version,
             feature_version=self.feature_version,
+            ood_causes=ood_causes,
         )
 
 
@@ -370,6 +382,18 @@ def _nested_object(value: Mapping[str, Any], *keys: str) -> dict[str, Any]:
             raise TypeError(f"artifact field {key} must be an object")
         current = child
     return dict(current)
+
+
+def _missing_feature_rate(
+    vector: Sequence[float], observed_columns: Sequence[int]
+) -> float:
+    # The offline detector fits and compares mask rates using NumPy float32.
+    # Round both operations the same way to preserve equality with saved cutoffs.
+    observed_mean = math.fsum(vector[column] for column in observed_columns) / len(
+        observed_columns
+    )
+    observed_mean_float32 = _FLOAT32.unpack(_FLOAT32.pack(observed_mean))[0]
+    return _FLOAT32.unpack(_FLOAT32.pack(1.0 - observed_mean_float32))[0]
 
 
 def _finite_numbers(value: object, name: str) -> tuple[float, ...]:

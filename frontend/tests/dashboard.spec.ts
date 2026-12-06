@@ -6,6 +6,7 @@ import type {
   RunDetail,
   RunEvent,
   RunSummary,
+  StoredSandboxExperiment,
   Score,
   TemporalReport,
 } from '../src/types'
@@ -126,11 +127,113 @@ const exploratoryReport: TemporalReport = {
         prefix_count: 1452,
         trace_count: 50,
         group_count: 7,
-        repository_bootstrap_95_ci: [0.6018, 0.9816],
+        repository_bootstrap_95_ci: { intervals: { average_precision: [0.6018, 0.9816] } },
       },
     },
   ],
   limitations: ['Only seven independent repository groups are available.'],
+}
+
+const sandboxExperiment: StoredSandboxExperiment = {
+  experiment_id: 'sandbox-exp-001',
+  created_at: timestamp,
+  result: {
+    schema_version: 'agentguard.sandbox.experiment.v1',
+    synthetic: true,
+    seed: 42,
+    task_count: 5,
+    fault_rate: 0.3,
+    arm_summaries: {
+      control: {
+        status: 'evaluated',
+        episodes: 5,
+        successes: 3,
+        success_rate: 0.6,
+        interventions: 0,
+        interventions_per_episode: 0,
+        false_stops: 0,
+      },
+      shadow: {
+        status: 'evaluated',
+        episodes: 5,
+        successes: 3,
+        success_rate: 0.6,
+        interventions: 0,
+        interventions_per_episode: 0,
+        false_stops: 0,
+      },
+      heuristic: {
+        status: 'evaluated',
+        episodes: 5,
+        successes: 4,
+        success_rate: 0.8,
+        interventions: 2,
+        interventions_per_episode: 0.4,
+        false_stops: 0,
+      },
+      learned: {
+        status: 'unavailable',
+        reason: 'No verified runtime scorer was supplied.',
+      },
+    },
+    paired_comparisons_vs_control: {
+      shadow: {
+        paired_episodes: 5,
+        paired_success_difference: 0,
+        paired_bootstrap_95_ci: [0, 0],
+        recovered_control_failures: 0,
+        control_failures: 2,
+        recovery_rate_among_control_failures: 0,
+        harmed_control_successes: 0,
+      },
+      heuristic: {
+        paired_episodes: 5,
+        paired_success_difference: 0.2,
+        paired_bootstrap_95_ci: [0, 0.4],
+        recovered_control_failures: 1,
+        control_failures: 2,
+        recovery_rate_among_control_failures: 0.5,
+        harmed_control_successes: 0,
+      },
+    },
+    limitations: ['Synthetic scripted-agent results are not public-data evidence.'],
+  },
+}
+
+const learnedSandboxExperiment: StoredSandboxExperiment = {
+  ...sandboxExperiment,
+  experiment_id: 'sandbox-exp-model-001',
+  result: {
+    ...sandboxExperiment.result,
+    arm_summaries: {
+      ...sandboxExperiment.result.arm_summaries,
+      learned: {
+        status: 'evaluated',
+        episodes: 5,
+        successes: 3,
+        success_rate: 0.6,
+        interventions: 1,
+        interventions_per_episode: 0.2,
+        false_stops: 0,
+        model_score_steps: 7,
+        model_abstentions: 4,
+        model_ood_steps: 2,
+        model_versions: ['baseline@v1'],
+      },
+    },
+    paired_comparisons_vs_control: {
+      ...sandboxExperiment.result.paired_comparisons_vs_control,
+      learned: {
+        paired_episodes: 5,
+        paired_success_difference: 0,
+        paired_bootstrap_95_ci: [-0.2, 0.2],
+        recovered_control_failures: 0,
+        control_failures: 2,
+        recovery_rate_among_control_failures: 0,
+        harmed_control_successes: 0,
+      },
+    },
+  },
 }
 
 interface ApiOptions {
@@ -171,6 +274,8 @@ async function installApi(page: Page, options: ApiOptions = {}) {
       await route.fulfill({ json: models })
     } else if (path === '/v1/reports/temporal') {
       await route.fulfill({ json: report })
+    } else if (path === '/v1/experiments' && route.request().method() === 'GET') {
+      await route.fulfill({ json: { items: [] } })
     } else if (path === `/v1/runs/${detail.run_id}`) {
       await route.fulfill({ json: detail })
     } else if (path === `/v1/runs/${detail.run_id}/events`) {
@@ -238,6 +343,7 @@ test('shows a verified exploratory report with small-sample limitations', async 
   await expect(page.getByText('Exploratory results · not benchmark evidence')).toBeVisible()
   await expect(page.getByText('7 independent repository groups', { exact: true })).toBeVisible()
   await expect(page.getByText('0.9557')).toBeVisible()
+  await expect(page.getByText('0.6018–0.9816')).toBeVisible()
   await expect(page.getByText('Only seven independent repository groups are available.')).toBeVisible()
 })
 
@@ -346,6 +452,42 @@ test('synthetic replay supports pause, single-step, seek, and speed controls', a
   await expect(page.getByText('Synthetic only')).toBeVisible()
 })
 
+test('sandbox lab runs a bounded synthetic experiment and labels the result', async ({ page }) => {
+  let submitted: unknown
+  await installApi(page)
+  await page.route('**/v1/experiments/sandbox', async (route) => {
+    submitted = route.request().postDataJSON()
+    await route.fulfill({ status: 201, json: sandboxExperiment })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sandbox lab' }).click()
+  await expect(page.getByRole('heading', { name: 'Paired recovery experiment' })).toBeVisible()
+  await page.getByRole('spinbutton', { name: 'Task count' }).fill('5')
+  await page.getByRole('spinbutton', { name: 'Experiment seed' }).fill('42')
+  await page.getByLabel('Fault rate').selectOption('0.5')
+  await page.getByRole('button', { name: 'Run paired experiment' }).click()
+
+  await expect(page.getByText('4/5 · 80.0%')).toBeVisible()
+  await expect(page.getByText('+20.0 pp')).toBeVisible()
+  await expect(page.getByText('No verified runtime scorer was supplied.')).toBeVisible()
+  await expect(page.getByText('SYNTHETIC ONLY', { exact: true })).toBeVisible()
+  expect(submitted).toEqual({ runs: 5, seed: 42, fault_rate: 0.5 })
+})
+
+test('sandbox lab reports learned-model scores and abstentions when a model is loaded', async ({ page }) => {
+  await installApi(page)
+  await page.route('**/v1/experiments/sandbox', async (route) => {
+    await route.fulfill({ status: 201, json: learnedSandboxExperiment })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sandbox lab' }).click()
+  await page.getByRole('button', { name: 'Run paired experiment' }).click()
+
+  await expect(page.getByText('baseline@v1 · 7 usable · 4 abstain · 2 OOD')).toBeVisible()
+})
+
 test('mobile layout keeps navigation and dashboard content within the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await installApi(page, { report: exploratoryReport })
@@ -363,5 +505,9 @@ test('mobile layout keeps navigation and dashboard content within the viewport',
 
   await page.getByRole('button', { name: 'Evaluation reports' }).click()
   await expect(page.getByText('Exploratory results · not benchmark evidence')).toBeVisible()
+  await assertNoHorizontalOverflow()
+
+  await page.getByRole('button', { name: 'Sandbox lab' }).click()
+  await expect(page.getByRole('heading', { name: 'Paired recovery experiment' })).toBeVisible()
   await assertNoHorizontalOverflow()
 })

@@ -6,6 +6,8 @@ import type {
   RunDetail,
   RunEvent,
   RunListResponse,
+  SandboxExperimentsResponse,
+  StoredSandboxExperiment,
   Score,
   TemporalReport,
 } from './types'
@@ -81,6 +83,21 @@ export function getModels(): Promise<ModelsResponse> {
 
 export function getTemporalReport(): Promise<TemporalReport> {
   return request('/v1/reports/temporal')
+}
+
+export function getSandboxExperiments(limit = 5): Promise<SandboxExperimentsResponse> {
+  return request(`/v1/experiments?limit=${limit}&offset=0`)
+}
+
+export function createSandboxExperiment(input: {
+  runs: number
+  seed: number
+  fault_rate: number
+}): Promise<StoredSandboxExperiment> {
+  return request('/v1/experiments/sandbox', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
 }
 
 export function getRun(runId: string): Promise<RunDetail> {
